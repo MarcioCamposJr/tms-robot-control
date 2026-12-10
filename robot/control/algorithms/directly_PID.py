@@ -35,7 +35,7 @@ class DirectlyPIDAlgorithm:
         self.rotation_threshold = config["rotation_threshold"]
 
         self.robot_config = robot_config
-        self.last_time_update = time.time()
+        self.last_time_update = time.monotonic()
 
         self.reset_state()
 
@@ -94,31 +94,14 @@ class DirectlyPIDAlgorithm:
         return success, normalize_force_sensor
 
     def _tune(self, target_pose_in_robot_space):
-        """
-        Executes a tuning motion depending on the robot type.
+        now = time.monotonic()
+        if now - self.last_time_update < self.robot.dynamic_motion_interval:
+            return True
 
-        For most robots, dynamic motion updates occur only every 0.2 seconds.
-        For Elfin variants and Dobot, motion updates are executed continuously.
-        """
-        robot_type = self.config.get("robot", "").lower()
-
-        # Default success value
-        success = True
-
-        # Different update logic depending on robot type
-        if robot_type in ["elfin", "elfin_new_api", "dobot"]:
-            # For Elfin variants or Dobot, allow continuous updates
-            success = self.robot.dynamic_motion(
-                target_pose_in_robot_space, self.tuning_speed_ratio
-            )
-        else:
-            # For other robots, limit update rate to every 0.2 s
-            if time.time() - self.last_time_update > 0.2:
-                success = self.robot.dynamic_motion(
-                    target_pose_in_robot_space, self.tuning_speed_ratio
-                )
-                self.last_time_update = time.time()
-
+        success = self.robot.dynamic_motion(
+            target_pose_in_robot_space, self.tuning_speed_ratio
+        )
+        self.last_time_update = time.monotonic()
         return success
 
     def _move_to_safe_height(self, target_pose_in_robot_space=None):

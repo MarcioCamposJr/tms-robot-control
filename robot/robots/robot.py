@@ -8,6 +8,9 @@ class Robot(ABC):
     This class defines the methods for interacting with a robot.
     """
 
+    # Minimum delay in seconds before the next PID motion update.
+    dynamic_motion_interval = 0.2
+
     @abstractmethod
     def __init__(self, ip, config):
         """

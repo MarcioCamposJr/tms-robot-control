@@ -12,6 +12,9 @@ class Elfin(Robot):
     The class for communicating with Elfin robot.
     """
 
+    # Allow a new motion target on every PID cycle.
+    dynamic_motion_interval = 0.0
+
     def __init__(self, ip, use_new_api=False):
         self.use_new_api = use_new_api
         self.connection = ElfinConnection(
