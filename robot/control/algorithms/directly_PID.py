@@ -122,6 +122,8 @@ class DirectlyPIDAlgorithm:
             pose[3] = target_pose_in_robot_space[3]
             pose[4] = target_pose_in_robot_space[4]
             pose[5] = target_pose_in_robot_space[5]
+        if target_pose_in_robot_space is None:
+            return self.robot.start_linear_move(pose, self.default_speed_ratio)
         success = self.robot.dynamic_motion(pose, self.default_speed_ratio)
 
         # Transition to the next state if needed
@@ -135,7 +137,8 @@ class DirectlyPIDAlgorithm:
         return success
 
     def move_away_from_head(self):
-        self.robot.stop_robot()
+        if not self.robot.prepare_linear_move():
+            return False
         success = self._move_to_safe_height()
         if not success:
             self.robot.stop_robot()

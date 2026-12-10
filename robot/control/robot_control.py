@@ -1345,12 +1345,18 @@ class RobotControl:
         self.moving_away_from_head = success
 
         if success:
-            self.robot_state_controller.set_state_to_start_moving()
+            self.robot_state_controller.set_state_to_start_moving(
+                track_completion=self.robot.track_linear_move_completion
+            )
 
         return success
 
     def handle_objective_none(self):
-        if self.robot_state_controller.get_state() != RobotState.MOVING:
+        state = self.robot_state_controller.get_state()
+        if state != RobotState.MOVING and not (
+            state == RobotState.START_MOVING
+            and self.robot.track_linear_move_completion
+        ):
             return True
 
         print("No objective set, stopping the robot")

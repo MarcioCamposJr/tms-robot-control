@@ -25,6 +25,9 @@ class ElfinConnection:
     DEFAULT_TCP = "TCP_5coil"
     BASE_UCS = "Base"
     RESPONSE_TIMEOUT_S = 1.0
+    MOVING = 25
+    STOPPING = 27
+    STANDBY = 33
 
     def __init__(self, ip, use_new_api, *, tcp_name=DEFAULT_TCP):
         """
@@ -209,13 +212,9 @@ class ElfinConnection:
     # Robot commands
 
     def stop_robot(self):
-        """
-        Stops the robot's movement.
-
-        :return: True if successful, otherwise False.
-        """
-        request = "GrpStop," + str(self.ROBOT_ID)
-        success, _ = self._send_and_receive(request, verbose=True)
+        request = f"GrpStop,{self.ROBOT_ID}"
+        timeout = self.RESPONSE_TIMEOUT_S if self.use_new_api else None
+        success, _ = self._send_and_receive(request, verbose=True, timeout=timeout)
         return success
 
     def enable_assistive_robot(self):
@@ -277,6 +276,12 @@ class ElfinConnection:
 
         success, params = self._send_and_receive(f"ReadPcsActualPos,{self.ROBOT_ID}")
         return success, [float(value) for value in params] if params is not None else None
+
+    def get_controller_state(self, *, timeout=None):
+        if timeout is None:
+            timeout = self.RESPONSE_TIMEOUT_S
+        values = self._read_numbers(f"ReadCurFSM,{self.ROBOT_ID}", 1, int, timeout=timeout)
+        return values[0] if values is not None else None
 
     def move_linear(self, target, velocity=2000, acc=2500, radius=0, move_type=1,
                     use_joint=0, seek=0, io_bit=0, io_state=0, cmd_id="ID1",

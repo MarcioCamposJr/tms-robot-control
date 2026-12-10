@@ -10,6 +10,7 @@ class Robot(ABC):
 
     # Minimum delay in seconds before the next PID motion update.
     dynamic_motion_interval = 0.2
+    track_linear_move_completion = False
 
     @abstractmethod
     def __init__(self, ip, config):
@@ -137,6 +138,15 @@ class Robot(ABC):
         :param speed_ratio: The speed of the movement (as a proportion of the maximum speed; 0-1).
         """
         pass
+
+    def prepare_linear_move(self):
+        """Prepare to read the starting pose of a one-shot linear move."""
+        self.stop_robot()
+        return True
+
+    def start_linear_move(self, target, speed_ratio):
+        """Send the target for a one-shot linear move."""
+        return self.dynamic_motion(target, speed_ratio)
 
     @abstractmethod
     def stop_robot(self):

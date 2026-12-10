@@ -1,4 +1,4 @@
-from time import sleep
+from time import monotonic, sleep
 
 from robot.robots.elfin.elfin_connection import (
     ElfinConnection,
@@ -14,9 +14,11 @@ class Elfin(Robot):
 
     # Allow a new motion target on every PID cycle.
     dynamic_motion_interval = 0.0
+    STANDBY_TIMEOUT_S = 1.0
 
     def __init__(self, ip, use_new_api=False, *, tcp_name=ElfinConnection.DEFAULT_TCP):
         self.use_new_api = use_new_api
+        self.track_linear_move_completion = use_new_api
         self.connection = ElfinConnection(
             ip=ip,
             use_new_api=use_new_api,
@@ -117,6 +119,33 @@ class Elfin(Robot):
 
         # Using MoveB in old API
         return self.connection.move_linear(target)
+
+    def prepare_linear_move(self):
+        if not self.use_new_api:
+            return super().prepare_linear_move()
+
+        state = self.connection.get_controller_state()
+        if state == self.connection.STANDBY:
+            return True
+        if state != self.connection.STOPPING and not self.stop_robot():
+            return False
+
+        deadline = monotonic() + self.STANDBY_TIMEOUT_S
+        while (remaining := deadline - monotonic()) > 0:
+            state = self.connection.get_controller_state(timeout=remaining)
+            if state == self.connection.STANDBY:
+                return True
+            if state not in (self.connection.MOVING, self.connection.STOPPING):
+                break
+            sleep(0.01)
+
+        print("Elfin did not confirm Standby before the linear move")
+        return False
+
+    def start_linear_move(self, target, speed_ratio):
+        if self.use_new_api:
+            return self.move_linear(target, speed_ratio)
+        return super().start_linear_move(target, speed_ratio)
 
     def move_circular(self, start_position, waypoint, target, speed_ratio):
         success = self.connection.set_speed_ratio(speed_ratio)

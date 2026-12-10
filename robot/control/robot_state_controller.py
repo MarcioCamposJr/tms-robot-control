@@ -178,11 +178,11 @@ class RobotStateController:
             return "Robot stop is not confirmed; automatic motion is blocked"
         return None
 
-    def set_state_to_start_moving(self):
+    def set_state_to_start_moving(self, track_completion=False):
         # TODO: Dobot has internal methods to check and control if the robot is moving and the controller was making
         #  dobot have weird behavior. The best approach would be to use the controller instead of the internal methods.
         #  By now, for dobot, its requires that the self.config['dwell_time'] is equal to zero.
-        if self.state != RobotState.READY or not self.dwell_time:
+        if self.state != RobotState.READY or (not self.dwell_time and not track_completion):
             return
 
         self.state = RobotState.START_MOVING
