@@ -629,6 +629,7 @@ class RobotControl:
                 robot_ip,
                 use_new_api=True,
                 tcp_name=self.robot_config.get("tcp_name", elfin.ElfinConnection.DEFAULT_TCP),
+                motion_mode=self.robot_config.get("motion_mode", "waypoint"),
             )
             success = robot.connect()
 
@@ -1459,15 +1460,32 @@ class RobotControl:
                 self.send_force_stability_to_neuronavigation(self.z_offset)
 
     def update(self):
-        """Advance hardware status and motion; pending commands block new movements."""
+        """Advance the control cycle and stop motion when its driver requires it."""
+        success = False
+        try:
+            success = self._update_motion()
+        finally:
+            if (
+                self.robot.motion_requires_stop(success)
+                and self.robot_state_controller.get_state() != RobotState.STOP_FAILED
+            ):
+                if success:
+                    success = self.stop_robot()
+                else:
+                    self.on_stop({"objective": RobotObjective.NONE.value})
+        return success
+
+    def _update_motion(self):
         # Check if the robot is connected.
         if not self.robot.is_connected():
             if self.remote_control and self.remote_control.peek_command() is not None:
                 return True
             print("Error: Robot is not connected")
 
-            success = self.reconnect_to_robot()
-            if not success:
+            interrupted_motion = self.robot.motion_requires_stop(False)
+            if interrupted_motion and self.objective != RobotObjective.NONE:
+                self.on_set_objective({"objective": RobotObjective.NONE.value})
+            if not self.reconnect_to_robot() or interrupted_motion:
                 return False
 
         # State transitions and stop retries must progress even with commands pending.

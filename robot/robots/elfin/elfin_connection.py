@@ -2,6 +2,7 @@ import time
 from enum import Enum
 from math import isfinite
 from socket import AF_INET, SOCK_STREAM, socket
+from threading import RLock
 
 
 class MotionState(Enum):
@@ -25,9 +26,9 @@ class ElfinConnection:
     DEFAULT_TCP = "TCP_5coil"
     BASE_UCS = "Base"
     RESPONSE_TIMEOUT_S = 1.0
-    MOVING = 25
     STOPPING = 27
     STANDBY = 33
+    MOVING = 25
 
     def __init__(self, ip, use_new_api, *, tcp_name=DEFAULT_TCP):
         """
@@ -44,7 +45,8 @@ class ElfinConnection:
         ):
             raise ValueError(f"Invalid Elfin TCP name: {tcp_name!r}")
         self.tcp_name = tcp_name
-        self.servo_started = False
+        self.response_timeout = None
+        self.lock = RLock()
 
         self.connected = False
         self.socket = None
@@ -61,10 +63,13 @@ class ElfinConnection:
 
         try:
             new_socket = socket(AF_INET, SOCK_STREAM)
+            if self.response_timeout is not None:
+                new_socket.settimeout(self.RESPONSE_TIMEOUT_S)
             new_socket.connect((self.ip, self.PORT))
+            new_socket.settimeout(None)
 
             self.socket = new_socket
-
+            self._last_speed_ratio = None
             self.connected = True
         except:
             print("Failed to connect to the robot")
@@ -93,8 +98,10 @@ class ElfinConnection:
         return success
 
     def _send_and_receive(self, request, verbose=False, *, timeout=None):
+        timeout = self.response_timeout if timeout is None else timeout
         if timeout is not None:
-            return self._request_with_timeout(request, timeout, verbose)
+            with self.lock:
+                return self._request_with_timeout(request, timeout, verbose)
 
         if verbose:
             print("Sending request: {}".format(request))
@@ -271,7 +278,8 @@ class ElfinConnection:
         """
         if self.use_new_api:
             request = f"ReadActCoord,{self.ROBOT_ID},{self.BASE_UCS},{self.tcp_name}"
-            values = self._read_numbers(request, 12, timeout=self.RESPONSE_TIMEOUT_S)
+            timeout = self.response_timeout or self.RESPONSE_TIMEOUT_S
+            values = self._read_numbers(request, 12, timeout=timeout)
             return (False, None) if values is None else (True, values[6:12])
 
         success, params = self._send_and_receive(f"ReadPcsActualPos,{self.ROBOT_ID}")
@@ -279,7 +287,7 @@ class ElfinConnection:
 
     def get_controller_state(self, *, timeout=None):
         if timeout is None:
-            timeout = self.RESPONSE_TIMEOUT_S
+            timeout = self.response_timeout or self.RESPONSE_TIMEOUT_S
         values = self._read_numbers(f"ReadCurFSM,{self.ROBOT_ID}", 1, int, timeout=timeout)
         return values[0] if values is not None else None
 
@@ -333,45 +341,28 @@ class ElfinConnection:
         success, _ = self._send_and_receive(command)
         return success
 
-    def start_servo(self, servo_time_ms=10, lookahead_time_ms=50):
-        cmd = (
-            "StartServo,"
-            + str(self.ROBOT_ID)
-            + ","
-            + str(servo_time_ms)
-            + ","
-            + str(lookahead_time_ms)
+    def get_actual_position(self):
+        timeout = self.response_timeout or self.RESPONSE_TIMEOUT_S
+        return self._read_numbers(f"ReadActPos,{self.ROBOT_ID}", 24, timeout=timeout)
+
+    def get_waypoint_tcp(self):
+        return self._read_numbers(
+            f"ReadTCPByName,{self.ROBOT_ID},{self.tcp_name}", 6,
+            timeout=self.RESPONSE_TIMEOUT_S,
         )
-        success, _ = self._send_and_receive(cmd)
-        self.servo_started = success
+
+    def start_servo(self, period_s, lookahead_s):
+        success, _ = self._send_and_receive(
+            f"StartServo,{self.ROBOT_ID},{period_s},{lookahead_s}"
+        )
         return success
 
-    def ensure_servo_started(self):
-        if not getattr(self, "servo_started", False):
-            return self.start_servo()
-        return True
-
-    def move_servo(self, target):
-        if self.use_new_api:
-            if not self.ensure_servo_started():
-                return False
-
-            ucs = [0] * 6
-            tcp = [0] * 6
-            request = (
-                "PushServoP,"
-                + str(self.ROBOT_ID)
-                + ","
-                + self.list_to_str(target)
-                + ","
-                + self.list_to_str(ucs)
-                + ","
-                + self.list_to_str(tcp)
-            )
-        else:
-            request = "MoveB," + str(self.ROBOT_ID) + "," + self.list_to_str(target)
-
-        success, _ = self._send_and_receive(request)
+    def move_servo(self, target, tcp):
+        pose = ",".join(f"{value:.6f}" for value in target)
+        tool = ",".join(f"{value:.6f}" for value in tcp)
+        success, _ = self._send_and_receive(
+            f"PushServoP,{self.ROBOT_ID},{pose},0,0,0,0,0,0,{tool}"
+        )
         return success
 
     def read_force_sensor(self):

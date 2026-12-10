@@ -135,6 +135,8 @@ ROBOT_CONFIG = {
         "working_space_radius": 850,
         "sleep": 0.01,
         "tcp_name": "TCP_5coil",
+        # Dynamic motion for elfin_new_api: "waypoint" or "servop".
+        "motion_mode": "waypoint",
         # Head motion
         "head_velocity_threshold": 120,
         # Tuning motion

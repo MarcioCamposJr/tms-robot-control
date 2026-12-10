@@ -148,6 +148,14 @@ class Robot(ABC):
         """Send the target for a one-shot linear move."""
         return self.dynamic_motion(target, speed_ratio)
 
+    def motion_requires_stop(self, cycle_succeeded):
+        """At the end of a control cycle, report whether the driver needs a stop.
+
+        Drivers that require regular targets should request a stop when an update
+        was missed or the control cycle failed. The state controller handles retries.
+        """
+        return False
+
     @abstractmethod
     def stop_robot(self):
         """
