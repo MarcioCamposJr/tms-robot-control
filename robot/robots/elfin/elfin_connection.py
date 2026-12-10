@@ -1,5 +1,6 @@
 import time
 from enum import Enum
+from math import isfinite
 from socket import AF_INET, SOCK_STREAM, socket
 
 
@@ -21,8 +22,11 @@ class ElfinConnection:
     REQUEST_ENDING_CHARS = ",;"
     RESPONSE_LENGTH = 1024
     ROBOT_ID = 0
+    DEFAULT_TCP = "TCP_5coil"
+    BASE_UCS = "Base"
+    RESPONSE_TIMEOUT_S = 1.0
 
-    def __init__(self, ip, use_new_api):
+    def __init__(self, ip, use_new_api, *, tcp_name=DEFAULT_TCP):
         """
         Class for low-level communication with Elfin robot.
 
@@ -30,6 +34,13 @@ class ElfinConnection:
         """
         self.ip = ip
         self.use_new_api = use_new_api
+        if use_new_api and (
+            not isinstance(tcp_name, str)
+            or not tcp_name.strip()
+            or any(char in tcp_name for char in ",;\r\n")
+        ):
+            raise ValueError(f"Invalid Elfin TCP name: {tcp_name!r}")
+        self.tcp_name = tcp_name
         self.servo_started = False
 
         self.connected = False
@@ -78,7 +89,10 @@ class ElfinConnection:
 
         return success
 
-    def _send_and_receive(self, request, verbose=False):
+    def _send_and_receive(self, request, verbose=False, *, timeout=None):
+        if timeout is not None:
+            return self._request_with_timeout(request, timeout, verbose)
+
         if verbose:
             print("Sending request: {}".format(request))
 
@@ -126,6 +140,62 @@ class ElfinConnection:
         params = response[2:-1] if fetch_params else None
 
         return success, params
+
+    def _request_with_timeout(self, request, timeout, verbose):
+        if not self.connected:
+            return False, None
+
+        deadline = time.monotonic() + timeout
+        frame = bytearray()
+        try:
+            self.socket.settimeout(timeout)
+            self.socket.sendall((request + self.REQUEST_ENDING_CHARS).encode("utf-8"))
+            while b";" not in frame:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("Timed out waiting for an Elfin response")
+                self.socket.settimeout(remaining)
+                chunk = self.socket.recv(self.RESPONSE_LENGTH)
+                if not chunk:
+                    raise ConnectionError("Controller closed the connection")
+                frame.extend(chunk)
+                if len(frame) > 4 * self.RESPONSE_LENGTH:
+                    raise ValueError("Elfin response is too long")
+
+            message, _, extra = frame.partition(b";")
+            if extra.strip():
+                raise ValueError("Unexpected data after Elfin response")
+            command, status, *params = (
+                field.strip() for field in message.rstrip(b" ,").decode("utf-8").split(",")
+            )
+            if command != request.split(",", 1)[0]:
+                raise ValueError(f"Unexpected Elfin response to {request}: {command}")
+            if status == "OK":
+                if verbose:
+                    print(f"{command}: OK")
+                return True, params or None
+            if status != "Fail":
+                raise ValueError(f"Malformed Elfin response: {command}, {status}")
+            print(f"Elfin rejected {command}: {', '.join(params)}")
+        except (OSError, ValueError) as error:
+            print(f"Robot connection error: {error}")
+            self.disconnect()
+        finally:
+            if self.connected:
+                self.socket.settimeout(None)
+
+        return False, None
+
+    def _read_numbers(self, request, count, convert=float, *, timeout):
+        success, params = self._send_and_receive(request, timeout=timeout)
+        if success and params is not None and len(params) == count:
+            try:
+                values = [convert(value) for value in params]
+                if all(isfinite(value) for value in values):
+                    return values
+            except (ValueError, OverflowError):
+                pass
+        return None
 
     def list_to_str(self, list):
         """
@@ -200,24 +270,17 @@ class ElfinConnection:
             x, y, z are the coordinates in mm, and
             rx, ry, rz are the rotation angles in degrees.
         """
-        command = "ReadActPos" if self.use_new_api else "ReadPcsActualPos"
-        request = command + "," + str(self.ROBOT_ID)
+        if self.use_new_api:
+            request = f"ReadActCoord,{self.ROBOT_ID},{self.BASE_UCS},{self.tcp_name}"
+            values = self._read_numbers(request, 12, timeout=self.RESPONSE_TIMEOUT_S)
+            return (False, None) if values is None else (True, values[6:12])
 
-        success, params = self._send_and_receive(request)
-        if not success or params is None:
-            coordinates = None
-        else:
-            coordinates = (
-                [float(s) for s in params[6:12]]
-                if self.use_new_api
-                else [float(s) for s in params]
-            )
-
-        return success, coordinates
+        success, params = self._send_and_receive(f"ReadPcsActualPos,{self.ROBOT_ID}")
+        return success, [float(value) for value in params] if params is not None else None
 
     def move_linear(self, target, velocity=2000, acc=2500, radius=0, move_type=1,
                     use_joint=0, seek=0, io_bit=0, io_state=0, cmd_id="ID1",
-                    tcp_name="TCP_5coil", ucs_name="Base"):
+                    tcp_name=None, ucs_name=BASE_UCS):
         """
         Moves the robot linearly, supporting both old and new Huayan APIs.
 
@@ -232,7 +295,7 @@ class ElfinConnection:
             io_bit: int – DI index (0–7), only valid if seek=1.
             io_state: int – DI state to stop motion (0/1), only valid if seek=1.
             cmd_id: str – custom waypoint ID.
-            tcp_name: str – tool coordinate system name (default "TCP_5coil").
+            tcp_name: str – tool coordinate system name (defaults to the configured tool).
             ucs_name: str – user coordinate system name (default "Base").
         """
 
@@ -241,6 +304,8 @@ class ElfinConnection:
 
         if self.use_new_api:
             # New API: WayPoint command
+            if tcp_name is None:
+                tcp_name = self.tcp_name
             x, y, z, rx, ry, rz = target
             # Joint placeholders (dJ1–dJ6)
             j1 = j2 = j3 = j4 = j5 = j6 = 0
@@ -391,7 +456,7 @@ class ElfinConnection:
                 + self.list_to_str(waypoint)
                 + ","
                 + self.list_to_str(target)
-                + ",0,1,0,300,2500,1,TCP,Base,0"
+                + f",0,1,0,300,2500,1,{self.tcp_name},{self.BASE_UCS},0"
             )
         else:
             # Always use movement type 0.

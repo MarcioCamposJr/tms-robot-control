@@ -15,11 +15,12 @@ class Elfin(Robot):
     # Allow a new motion target on every PID cycle.
     dynamic_motion_interval = 0.0
 
-    def __init__(self, ip, use_new_api=False):
+    def __init__(self, ip, use_new_api=False, *, tcp_name=ElfinConnection.DEFAULT_TCP):
         self.use_new_api = use_new_api
         self.connection = ElfinConnection(
             ip=ip,
             use_new_api=use_new_api,
+            tcp_name=tcp_name,
         )
         self._last_dynamic_target = None
 

@@ -134,6 +134,7 @@ ROBOT_CONFIG = {
         # reduced by 5%. For debugging, feel free to use 1000 mm.
         "working_space_radius": 850,
         "sleep": 0.01,
+        "tcp_name": "TCP_5coil",
         # Head motion
         "head_velocity_threshold": 120,
         # Tuning motion

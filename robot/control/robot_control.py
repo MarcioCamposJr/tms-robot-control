@@ -625,7 +625,11 @@ class RobotControl:
             success = robot.connect()
 
         elif robot_type == "elfin_new_api":
-            robot = elfin.Elfin(robot_ip, use_new_api=True)
+            robot = elfin.Elfin(
+                robot_ip,
+                use_new_api=True,
+                tcp_name=self.robot_config.get("tcp_name", elfin.ElfinConnection.DEFAULT_TCP),
+            )
             success = robot.connect()
 
         elif robot_type == "dobot":
